@@ -2,7 +2,7 @@
 #
 # Standalone kernel build for the Xiaomi 11T Pro (vili), packaged as an
 # AnyKernel3 zip. Clones everything it needs: the kernel source (with
-# submodules: NoMount, and BakaSU on the -su branches), AOSP clang and
+# submodules: NoMount, and BakaSU on branches that pin it), AOSP clang and
 # AnyKernel3.
 #
 # Usage: ./build_vili_kernel.sh [options]
@@ -122,10 +122,10 @@ if [ $PKG_ONLY = 0 ] && [ -z "$BRANCH" ]; then
 fi
 
 # ------------------------------------------------------------- kernel source
-# Submodules (NoMount, and BakaSU on the -su branches) at the commits the
+# Submodules (NoMount, and BakaSU on branches that pin it) at the commits the
 # branch pins, with full history: BakaSU's version code is 30700 + its commit
 # count, and its own unshallow check misses submodules. A KernelSU dir left
-# over from an -su branch is removed on branches that don't pin it.
+# over from a BakaSU branch is removed on branches that don't pin it.
 sync_submodules() {
     local sub
     if [ -f "$KDIR/.gitmodules" ]; then
@@ -167,10 +167,12 @@ elif [ $SYNC = 1 ]; then
 fi
 
 # --------------------------------------------------------------------- build
-# KernelSU (BakaSU) branches get "-bksu" in the kernel release, so uname -r,
-# the AnyKernel3 string and the zip name show it.
+# Branches that pin KernelSU (BakaSU) get "-bksu" in the kernel release, so
+# uname -r, the AnyKernel3 string and the zip name show it.
 LOCALVER=
-case $BRANCH in *-su) LOCALVER=-bksu ;; esac
+if git -C "$KDIR" config -f .gitmodules submodule.KernelSU.path >/dev/null 2>&1; then
+    LOCALVER=-bksu
+fi
 
 MAKE=(make -C "$KDIR" O="$OUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION="$LOCALVER"
       CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
