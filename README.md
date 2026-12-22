@@ -23,6 +23,7 @@ Host tools (Debian/Ubuntu):
 sudo apt install git make bc bison flex python3 zip curl tar perl cpio rsync libssl-dev libelf-dev
 ```
 
-Flash the zip from recovery only: it writes boot (Image), vendor_boot (dtb and
+Flash the zip from recovery only: it writes boot (Image), vendor_boot (dtb and,
+unless the display driver is built in,
 `msm_drm.ko`), dtbo, and replaces the kernel modules in `/vendor/lib/modules`.
 Branches that pin BakaSU build as `-bksu`.
