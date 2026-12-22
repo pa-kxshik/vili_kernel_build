@@ -199,6 +199,9 @@ if [ $PKG_ONLY = 0 ]; then
     fi
     [ -f "$OUT/usr/include/asm/types.h" ] || die "UAPI headers incomplete (no asm/types.h)"
     msg "Building $BRANCH${LOCALVER:+ ($LOCALVER)}: Image, dtbs and modules"
+    # Drop modules of the previous build: one that is now built in would be
+    # left behind in out/ and packaged with the wrong version.
+    find "$OUT/" -name '*.ko' -not -path '*/source/*' -delete
     "${MAKE[@]}" Image dtbs modules
 fi
 
@@ -229,10 +232,11 @@ while IFS= read -r ko; do
 done < <(find "$OUT/" -name '*.ko' -not -path '*/source/*')
 # Branches that build the display driver into the kernel have no msm_drm.ko:
 # the zip then stops first stage init from loading the one in vendor_boot.
+# (Techpack drivers are not listed in modules.builtin, so look in System.map.)
 if [ -f "$STAGE/vboot_modules/msm_drm.ko" ]; then
     DRM_BUILTIN=0
     msg "Modules: $(ls "$STAGE/vendor_modules" | wc -l) for /vendor, msm_drm.ko for vendor_boot"
-elif grep -q '/msm_drm\.ko$' "$OUT/modules.builtin"; then
+elif grep -q ' msm_drm_register$' "$OUT/System.map"; then
     DRM_BUILTIN=1
     rmdir "$STAGE/vboot_modules"
     msg "Modules: $(ls "$STAGE/vendor_modules" | wc -l) for /vendor, msm_drm is built in"
