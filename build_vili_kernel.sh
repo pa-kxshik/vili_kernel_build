@@ -25,8 +25,7 @@
 #
 # The zip flashes, in recovery only:
 #   boot        Image (the boot ramdisk, and any root in it, is kept)
-#   vendor_boot dtb (all lahaina dtbs concatenated) + lib/modules/msm_drm.ko,
-#               or msm_drm dropped from modules.load if it is built in
+#   vendor_boot dtb (all lahaina dtbs concatenated) + lib/modules/msm_drm.ko
 #   dtbo        dtbo.img built from every .dtbo
 #   vendor      the kernel's modules, replacing those in /vendor/lib/modules
 #               (only modules already present there; /vendor must be
@@ -199,9 +198,6 @@ if [ $PKG_ONLY = 0 ]; then
     fi
     [ -f "$OUT/usr/include/asm/types.h" ] || die "UAPI headers incomplete (no asm/types.h)"
     msg "Building $BRANCH${LOCALVER:+ ($LOCALVER)}: Image, dtbs and modules"
-    # Drop modules of the previous build: one that is now built in would be
-    # left behind in out/ and packaged with the wrong version.
-    find "$OUT/" -name '*.ko' -not -path '*/source/*' -delete
     "${MAKE[@]}" Image dtbs modules
 fi
 
@@ -230,19 +226,8 @@ while IFS= read -r ko; do
     [ -e "$dst" ] && die "two modules named $name"
     llvm-strip --strip-debug -o "$dst" "$ko"
 done < <(find "$OUT/" -name '*.ko' -not -path '*/source/*')
-# Branches that build the display driver into the kernel have no msm_drm.ko:
-# the zip then stops first stage init from loading the one in vendor_boot.
-# (Techpack drivers are not listed in modules.builtin, so look in System.map.)
-if [ -f "$STAGE/vboot_modules/msm_drm.ko" ]; then
-    DRM_BUILTIN=0
-    msg "Modules: $(ls "$STAGE/vendor_modules" | wc -l) for /vendor, msm_drm.ko for vendor_boot"
-elif grep -q ' msm_drm_register$' "$OUT/System.map"; then
-    DRM_BUILTIN=1
-    rmdir "$STAGE/vboot_modules"
-    msg "Modules: $(ls "$STAGE/vendor_modules" | wc -l) for /vendor, msm_drm is built in"
-else
-    die "msm_drm was built neither as a module nor into the kernel"
-fi
+[ -f "$STAGE/vboot_modules/msm_drm.ko" ] || die "msm_drm.ko was not built"
+msg "Modules: $(ls "$STAGE/vendor_modules" | wc -l) for /vendor, msm_drm.ko for vendor_boot"
 
 # ---------------------------------------------------------------- AK3 package
 PKG=$WORK/ak3-pkg
@@ -277,7 +262,6 @@ supported.vendorpatchlevels=
 '; } # end properties
 EOF
 
-echo "DRM_BUILTIN=$DRM_BUILTIN;" >> "$PKG/anykernel.sh"
 cat >> "$PKG/anykernel.sh" <<'EOF'
 ### AnyKernel install
 # vendor_boot first: if its layout is unexpected we abort before writing anything.
@@ -310,40 +294,21 @@ touch $VMNT/lib/modules/.ak3_rw && rm -f $VMNT/lib/modules/.ak3_rw || vfail "ven
 # Everything we flash must be here. (AK3 moves Image/dtb/vendor_ramdisk away for its
 # own multi-partition mode if they exist when ak3-core.sh is sourced, so the zip
 # names them Image, vendor_dtb and vboot_modules and nothing else.)
-for f in Image vendor_dtb dtbo.img; do
+for f in Image vendor_dtb dtbo.img vboot_modules/msm_drm.ko; do
   [ -s $AKHOME/$f ] || vfail "$f missing from the zip. Aborting...";
 done;
-[ $DRM_BUILTIN = 1 ] || [ -s $AKHOME/vboot_modules/msm_drm.ko ] || vfail "msm_drm.ko missing from the zip. Aborting...";
 ls $AKHOME/vendor_modules/*.ko >/dev/null 2>&1 || vfail "No vendor modules in the zip. Aborting...";
 
-# vendor_boot: dtb, and msm_drm.ko (loaded in first stage) if it is a module
+# vendor_boot: dtb and msm_drm.ko (loaded in first stage)
 mv -f $AKHOME/Image $AKHOME/Image.boot;
 mv -f $AKHOME/vendor_dtb $AKHOME/dtb;
 ui_print " " "Flashing vendor_boot$SLOT...";
 split_boot;
 cd $SPLITIMG;
 [ -f ramdisk.cpio ] || vfail "Unexpected vendor_boot layout (no ramdisk.cpio). Aborting...";
-if [ $DRM_BUILTIN = 0 ]; then
-  magiskboot cpio ramdisk.cpio "exists lib/modules/msm_drm.ko" || vfail "msm_drm.ko not in vendor_boot ramdisk. Aborting...";
-  magiskboot cpio ramdisk.cpio "add 0644 lib/modules/msm_drm.ko $AKHOME/vboot_modules/msm_drm.ko" || vfail "Patching vendor_boot ramdisk failed. Aborting...";
-  magiskboot cpio ramdisk.cpio "extract lib/modules/msm_drm.ko $AKHOME/msm_drm.check" && cmp -s $AKHOME/msm_drm.check $AKHOME/vboot_modules/msm_drm.ko || vfail "msm_drm.ko did not land in the vendor_boot ramdisk. Aborting...";
-fi;
-# First stage init reboots if a module listed in modules.load fails to load, so
-# msm_drm.ko must be listed only when it matches this kernel. The old .ko stays in
-# the ramdisk, so a kernel that has it as a module can be flashed back later.
-for l in modules.load modules.load.recovery; do
-  magiskboot cpio ramdisk.cpio "exists lib/modules/$l" || continue;
-  rm -f $AKHOME/$l $AKHOME/$l.check;
-  magiskboot cpio ramdisk.cpio "extract lib/modules/$l $AKHOME/$l" || vfail "Reading $l failed. Aborting...";
-  grep -v msm_drm $AKHOME/$l > $AKHOME/$l.new;
-  if [ $DRM_BUILTIN = 1 ]; then
-    echo "# msm_drm: built into the kernel" >> $AKHOME/$l.new;
-  else
-    echo "msm_drm.ko" >> $AKHOME/$l.new;
-  fi;
-  magiskboot cpio ramdisk.cpio "add 0644 lib/modules/$l $AKHOME/$l.new" || vfail "Patching $l failed. Aborting...";
-  magiskboot cpio ramdisk.cpio "extract lib/modules/$l $AKHOME/$l.check" && cmp -s $AKHOME/$l.check $AKHOME/$l.new || vfail "$l did not land in the vendor_boot ramdisk. Aborting...";
-done;
+magiskboot cpio ramdisk.cpio "exists lib/modules/msm_drm.ko" || vfail "msm_drm.ko not in vendor_boot ramdisk. Aborting...";
+magiskboot cpio ramdisk.cpio "add 0644 lib/modules/msm_drm.ko $AKHOME/vboot_modules/msm_drm.ko" || vfail "Patching vendor_boot ramdisk failed. Aborting...";
+magiskboot cpio ramdisk.cpio "extract lib/modules/msm_drm.ko $AKHOME/msm_drm.check" && cmp -s $AKHOME/msm_drm.check $AKHOME/vboot_modules/msm_drm.ko || vfail "msm_drm.ko did not land in the vendor_boot ramdisk. Aborting...";
 cd $AKHOME;
 flash_boot;
 ## end vendor_boot install
